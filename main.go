@@ -1,7 +1,5 @@
 package main
 
-// Imports required for JSON encoding/decoding, logging, HTTP server,
-// and converting string query parameters to integers.
 import (
 	"encoding/json"
 	"log"
@@ -10,88 +8,86 @@ import (
 )
 
 // Task represents a single to-do item.
-// The struct tags control how fields are serialized to/from JSON.
 type Task struct {
 	ID        int    `json:"id"`
 	Name      string `json:"name"`
 	Completed bool   `json:"completed"`
 }
 
-// In-memory storage for tasks. Data is not persisted and will reset
-// whenever the server restarts.
-var tasks []Task
-
-// nextID is a simple auto-incrementing counter used to assign unique IDs
-// to newly created tasks.
+// Initialize as empty slice (so JSON returns [] instead of null)
+var tasks = []Task{}
 var nextID = 1
 
-// getTasks handles GET /tasks and responds with the full list of tasks
-// encoded as JSON.
-func getTasks(w http.ResponseWriter, r *http.Request) {
+// Utility: send JSON response
+func writeJSON(w http.ResponseWriter, status int, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(tasks)
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(data)
 }
 
-// createTask handles POST /tasks. It decodes a Task from the request body,
-// validates it, assigns a new ID, appends it to the list, and returns the
-// newly created task with a 201 Created status.
+// Utility: send error as JSON
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{
+		"error": message,
+	})
+}
+
+// GET /tasks
+func getTasks(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, tasks)
+}
+
+// POST /tasks
 func createTask(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+
 	var newTask Task
 
-	// Decode the JSON body into newTask. Malformed JSON yields a 400.
 	err := json.NewDecoder(r.Body).Decode(&newTask)
 	if err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		writeError(w, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 
-	// Name is the only required field; reject empty submissions.
 	if newTask.Name == "" {
-		http.Error(w, "Task name is required", http.StatusBadRequest)
+		writeError(w, http.StatusBadRequest, "Task name is required")
 		return
 	}
 
-	// Assign the next available ID and advance the counter.
 	newTask.ID = nextID
 	nextID++
 	tasks = append(tasks, newTask)
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(newTask)
+	writeJSON(w, http.StatusCreated, newTask)
 }
 
-// deleteTask handles DELETE /tasks?id=<n>. It looks up the task by ID
-// and removes it from the slice, returning 204 No Content on success or
-// 404 if no matching task is found.
+// DELETE /tasks?id=1
 func deleteTask(w http.ResponseWriter, r *http.Request) {
-	// Read the "id" query parameter from the URL.
 	idValue := r.URL.Query().Get("id")
 
-	// Convert the id string to an integer; non-numeric values yield a 400.
-	id, err := strconv.Atoi(idValue)
-	if err != nil {
-		http.Error(w, "Invalid task ID", http.StatusBadRequest)
+	if idValue == "" {
+		writeError(w, http.StatusBadRequest, "Task ID is required")
 		return
 	}
 
-	// Linear search through the slice to find the matching task.
+	id, err := strconv.Atoi(idValue)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid task ID")
+		return
+	}
+
 	for index, task := range tasks {
 		if task.ID == id {
-			// Remove the element at `index` by concatenating the slices
-			// before and after it.
 			tasks = append(tasks[:index], tasks[index+1:]...)
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 	}
 
-	http.Error(w, "Task not found", http.StatusNotFound)
+	writeError(w, http.StatusNotFound, "Task not found")
 }
 
-// tasksHandler is the single entry point registered for the /tasks route.
-// It dispatches the request to the appropriate handler based on the HTTP
-// method, and returns 405 Method Not Allowed for anything unsupported.
+// Route handler
 func tasksHandler(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -101,15 +97,13 @@ func tasksHandler(w http.ResponseWriter, r *http.Request) {
 	case http.MethodDelete:
 		deleteTask(w, r)
 	default:
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 	}
 }
 
-// main wires up the /tasks route and starts the HTTP server on port 8080.
-// log.Fatal ensures the process exits with an error if ListenAndServe fails.
 func main() {
 	http.HandleFunc("/tasks", tasksHandler)
 
-	log.Println("Server is running on http://localhost:8080")
+	log.Println("Server running on http://localhost:8080")
 	log.Fatal(http.ListenAndServe(":8080", nil))
 }
